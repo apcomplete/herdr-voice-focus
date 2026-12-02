@@ -1,0 +1,36 @@
+id = "apcomplete.voice-focus"
+name = "Codex Voice Focus"
+version = "0.4.0"
+min_herdr_version = "0.9.5"
+description = "Move the Codex microphone with Herdr focus using verified F9 toggles."
+platforms = ["macos", "linux"]
+
+[[events]]
+on = "workspace.focused"
+command = ["python3", "voice_focus.py", "sync"]
+
+[[events]]
+on = "tab.focused"
+command = ["python3", "voice_focus.py", "sync"]
+
+[[events]]
+on = "pane.focused"
+command = ["python3", "voice_focus.py", "sync"]
+
+[[actions]]
+id = "sync"
+title = "Move microphone to focused Codex pane"
+contexts = ["workspace"]
+command = ["python3", "voice_focus.py", "sync", "--force"]
+
+[[actions]]
+id = "status"
+title = "Inspect Codex microphone states"
+contexts = ["workspace"]
+command = ["python3", "voice_focus.py", "status"]
+
+[[actions]]
+id = "toggle-auto-unmute"
+title = "Toggle automatic microphone unmute"
+contexts = ["workspace"]
+command = ["python3", "voice_focus.py", "toggle-auto-unmute"]
