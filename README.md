@@ -1,32 +1,45 @@
 # Herdr Voice Focus
 
-Move the Codex microphone to the selected Herdr pane. Background voice sessions
-are muted first. The selected voice session is then unmuted. Coding tasks keep
-running. This plugin does not start or stop voice sessions.
+Keep Codex voice connected while you switch Herdr panes. Background microphones
+are muted with F9. A native macOS helper silences each background Codex voice
+process without changing the system output device or Codex's saved settings.
 
-This is a best-effort integration for Codex with F9 bound to microphone mute.
-It reads the visible `f9 mute` or `f9 unmute` control strip before sending F9,
-then checks the resulting strip. It checks that Codex is in the foreground.
-It never sends slash commands or replaces composer text.
+When you return, speaker output resumes immediately. If Codex is halfway through
+a reply, you hear the remainder. Background speech is discarded, never queued or
+replayed. The microphone unmutes if automatic unmute is on. No audio samples are
+stored. There is no quiet-gap or message-boundary detection.
+
+Version `0.1.0` is the first experimental release. Local edits do not need a
+version bump. Use patch versions for released fixes and minor versions for
+released features before `1.0.0`.
 
 ## Requirements
 
-- Herdr 0.9.5 or later on macOS or Linux.
-- Python 3.9 or later, with no additional packages.
-- Codex with the visible F9 voice control strip. Tested against the installed
-  Codex 0.172.0 footer.
-- One controlling Herdr client per session. Multiple clients with different
-  focus selections are not supported.
+- macOS 14.2 or later with Core Audio process tap support. Tested on macOS 26.6.2.
+- Herdr 0.9.5 or later and Python 3.9 or later.
+- Swift compiler from Xcode or its command-line tools to build the helper.
+- Codex with F9 bound to microphone mute and a visible voice control strip.
+  Tested with Codex 0.172.0 and its separate `codex-voice-host` process.
+- One controlling Herdr client per session.
+
+macOS can request audio capture permission for the helper. The helper consumes
+only the selected voice process's output and discards it. Linux is not supported
+by this version.
 
 ## Setup
 
-Run inside Herdr:
+Build the native helper, then link the checkout inside Herdr:
 
 ```sh
-herdr plugin link /absolute/path/to/herdr-voice-focus --enabled
-herdr plugin action invoke apcomplete.voice-focus.status
+sh build.sh
+herdr plugin link /absolute/path/to/herdr-voice-focus
+herdr plugin enable apcomplete.voice-focus
 herdr plugin action invoke apcomplete.voice-focus.sync
 ```
+
+Rebuild with `sh build.sh` after updating native source. Do not replace the
+binary while helpers are running; first disable the plugin and restore output
+as described below.
 
 Bind the toggle to any available key command in Herdr's `config.toml`.
 For example, Ctrl+B, then Shift+V (use your configured prefix if different):
@@ -59,85 +72,91 @@ Herdr can suppress a notification when another toast is already displayed or
 notifications are rate limited. The plugin logs the reason; the toggle remains
 saved. Check `herdr plugin log list --plugin apcomplete.voice-focus` if needed.
 
-Workspace, tab, and pane focus changes run the plugin. Repeated events for the
-same selected pane do nothing after a successful synchronization. A manual mute
-therefore stays set until focus moves away and returns. With automatic unmute
-enabled, the `sync` action forces a check and unmutes the selected voice session,
-including a manually muted one.
-Selecting a shell or a pane without voice mode mutes background voice sessions.
+## Focus and microphone behavior
 
-Starting voice while a pane is already selected does not trigger a focus event.
-Run the `sync` action or select another pane and return to synchronize it.
+Workspace, tab, and pane focus events synchronize voice. Background speakers
+are silenced before the selected microphone is opened. Selecting a shell mutes
+all Codex microphones and speakers. Voice sessions stay connected and tasks
+continue normally. The plugin does not send task cancellation commands.
 
-To toggle automatic unmute:
+Repeated events for the same selected pane preserve a manual microphone mute.
+The forced `sync` action unmutes the selected microphone when automatic unmute
+is on. Starting voice in an already selected pane does not emit a focus event;
+invoke `sync` or switch away and return.
+
+The automatic-unmute toggle controls only the microphone. When off, the selected
+microphone keeps its state; press F9 to unmute it manually. Speaker output still
+returns immediately. The toggle itself does not change audio state. Its saved
+value is per Herdr session and defaults to on.
 
 ```sh
 herdr plugin action invoke apcomplete.voice-focus.toggle-auto-unmute
+herdr plugin action invoke apcomplete.voice-focus.status
+herdr plugin log list --plugin apcomplete.voice-focus
 ```
 
-When automatic unmute is off, switching panes still mutes background voice
-sessions. The selected pane keeps its microphone state. Press F9 there to
-unmute manually. Even the forced `sync` action respects this setting.
-The toggle itself does not change any microphone state. Run it again to restore
-automatic unmute on later focus changes. The setting is saved per Herdr session
-and appears as `auto_unmute` in the `status` action output. It defaults to on.
+Voice sessions that are off stay off. As a migration from the previous plugin
+version, sessions recorded as stopped by that version can restart once on focus
+when automatic unmute is on. Subsequent focus changes use mute instead of stop.
 
-Inspect or disable the plugin:
+## Disable and restore output
+
+Native helpers stay alive between focus events to keep background speakers muted.
+Restore output before disabling the plugin. Do not switch panes between these
+commands, since a focus event would apply background muting again:
 
 ```sh
-herdr plugin log list --plugin apcomplete.voice-focus
+herdr plugin action invoke apcomplete.voice-focus.release-output
+herdr plugin log list --plugin apcomplete.voice-focus --limit 1
+# Wait for the release action to report success, then:
 herdr plugin disable apcomplete.voice-focus
 herdr plugin unlink apcomplete.voice-focus
 ```
 
-Disabling or unlinking does not change the current microphone states. Use F9
-in Codex to adjust them afterward.
+Release restores all managed speakers immediately. Microphone mute states remain
+unchanged. Stopping a voice session with F8 also makes its helper exit. Helpers
+exit when their target process exits. They do not change system volume or device
+routing. If already disabled, enable the plugin to run its release action, then
+disable it again without switching panes.
 
 ## Failure handling and limits
 
-Event handlers share a session-specific OS file lock. They read current focus,
-not the focus recorded in a possibly old event. They check focus again before
-each key. State files live in Herdr's plugin state directory, not this checkout.
-
-If a voice strip is hidden, too narrow, or not recognized, the plugin stops
-without unmuting the selected pane. A missing voice strip counts as voice off
-only when the Codex composer is visible and no voice controls are visible.
-This screen-based inference is not proof of microphone state. Stale screens,
-manual input, rapid switching, or a process replacement can race with a key.
 Focus hooks run after selection, so a short transition period is unavoidable.
-This plugin does not guarantee exclusive microphone access.
+The plugin serializes hooks with a per-session file lock and checks current focus
+before controls. It verifies that Codex is in the foreground and that each audio
+helper belongs to its separate voice process. Multiple voice processes under one
+Codex instance are rejected as ambiguous.
 
-If an F9 result is not confirmed, the plugin records the pending result before
-sending any more keys. It will not resend F9 automatically. Inspect that pane,
-use F9 manually to reach the state named in the plugin log, then invoke `sync`.
-This avoids accidentally reversing a delayed toggle. Closing the affected pane
-also removes its pending result at the next synchronization.
+A hidden or unrecognized voice strip blocks microphone changes. If an F9 result
+is not confirmed, the plugin saves the pending result and does not repeat the
+key. Inspect the pane, use F9 to reach the requested state, then invoke `sync`.
+A missing audio helper or denied audio permission blocks foreground unmute.
+State and helper logs live in Herdr's plugin state directory.
 
-Switching operating-system windows, detaching Herdr, and switching remote
-machines are not covered by workspace focus hooks. The plugin only controls
-Codex processes in the Herdr session that invokes it.
+The plugin does not guarantee exclusive microphone access. Rapid switching,
+manual keys, stale UI snapshots, and process replacement can race with controls.
+Switching OS windows, detaching Herdr, selecting remote machines, or switching
+threads within a Codex TUI is not covered by these focus hooks.
 
-## Delayed speech
+A helper crash restores normal output through macOS. The next focus
+synchronization can create a replacement.
 
-Delayed reply playback is not implemented. Muting the microphone does not mute
-the speaker. Codex can still speak from a background pane. Stopping voice ends
-the audio session; it does not provide a playback queue.
-
-A complete implementation needs Codex to expose explicit microphone state and
-a command to hold and release pending speech. Its current TUI keeps these
-controls internal. Relevant upstream implementation:
-
-- [Voice control strip](https://github.com/openai/codex/blob/main/codex-rs/tui/src/bottom_pane/voice_strip.rs)
-- [Microphone and speaker controls](https://github.com/openai/codex/blob/main/codex-rs/tui/src/chatwidget/realtime/recording_controls.rs)
-- [Speech queue and voice lifecycle](https://github.com/openai/codex/blob/main/codex-rs/tui/src/chatwidget/realtime.rs)
-
-## Tests
+## Validation
 
 ```sh
 python3 -m unittest -v
+# Requires macOS audio access and plays brief test tones:
+VOICE_FOCUS_AUDIO_TEST=1 python3 -m unittest -v test_audio_output
 ```
 
-Tests use a simulated Herdr boundary. They cover mute order, duplicate events,
-manual mute preservation, uncertain state, delayed acknowledgement, changing
-focus, foreground checks, sidebar layout, and switching to a shell. Live checks
-are still needed after changes to Codex's footer or keybindings.
+Unit tests cover focus changes, microphone preferences, stale or unknown state,
+and helper errors. Audio tests use an isolated player to check immediate release,
+persistent muting, target exit, and preservation of playback. They do not control Codex.
+A live Codex test confirmed that process muting silences speech and restores it
+while the same voice process remains connected. Live pane switching should be
+checked after Codex footer or keybinding changes.
+
+Relevant upstream implementation:
+
+- [Voice control strip](https://github.com/openai/codex/blob/main/codex-rs/tui/src/bottom_pane/voice_strip.rs)
+- [Microphone and speaker controls](https://github.com/openai/codex/blob/main/codex-rs/tui/src/chatwidget/realtime/recording_controls.rs)

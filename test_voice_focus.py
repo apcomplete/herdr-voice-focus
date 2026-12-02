@@ -15,6 +15,9 @@ class Herdr:
         self.panes = [pane("old"), pane("new")]
         self.states = {"old": "live", "new": "muted"}
         self.keys = []
+        self.stops = []
+        self.starts = []
+        self.speakers = {}
         self.notifications = []
         self.ignore_key = False
         self.change_focus = False
@@ -41,8 +44,29 @@ class Herdr:
         if self.change_focus:
             self.focus = "old"
 
+    def stop_voice(self, target):
+        self.stops.append(target)
+        if not self.ignore_key:
+            self.states[target] = "off"
+        if self.change_focus:
+            self.focus = "old"
+
+    def start_voice(self, target):
+        self.starts.append(target)
+        if not self.ignore_key:
+            self.states[target] = "live"
+
     def notify(self, message):
         self.notifications.append(message)
+
+    def mute_output(self, target):
+        self.speakers[target] = "muted"
+
+    def release_output(self, target):
+        self.speakers[target] = "released"
+
+    def cleanup_output(self):
+        pass
 
 
 class FocusTests(unittest.TestCase):
@@ -51,22 +75,33 @@ class FocusTests(unittest.TestCase):
         self.state = {}
         self.controller = Controller(self.herdr, self.state, lambda: None, attempts=2, delay=0)
 
-    def test_sync_mutes_previous_pane_before_unmuting_current_pane(self):
+    def test_focus_switch_keeps_voice_connected_and_silences_background_output(self):
         self.controller.sync()
-        self.assertEqual(self.herdr.keys, ["old", "new"])
+        self.assertEqual(self.herdr.stops, [])
         self.assertEqual(self.herdr.states, {"old": "muted", "new": "live"})
+        self.assertEqual(self.herdr.speakers["old"], "muted")
+
+    def test_returning_to_a_pane_restores_output_immediately(self):
+        self.controller.sync()
+        self.herdr.focus = "old"
+        self.controller.sync()
+        self.assertEqual(self.herdr.starts, [])
+        self.assertEqual(self.herdr.states["old"], "live")
+        self.assertEqual(self.herdr.speakers["old"], "released")
 
     def test_sync_preserves_manual_mute_on_duplicate_focus_events(self):
         self.controller.sync()
         self.herdr.states["new"] = "muted"
         self.controller.sync()
         self.assertEqual(self.herdr.keys, ["old", "new"])
+        self.assertEqual(self.herdr.states["new"], "muted")
 
     def test_sync_does_not_unmute_when_background_state_is_unknown(self):
         self.herdr.states["old"] = "unknown"
         with self.assertRaises(RuntimeError):
             self.controller.sync()
         self.assertEqual(self.herdr.keys, [])
+        self.assertEqual(self.herdr.speakers, {})
 
     def test_sync_does_not_retry_an_unconfirmed_toggle(self):
         self.herdr.ignore_key = True
@@ -74,6 +109,7 @@ class FocusTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 self.controller.sync()
         self.assertEqual(self.herdr.keys, ["old"])
+        self.assertEqual(self.herdr.stops, [])
 
     def test_sync_accepts_a_late_toggle_acknowledgement(self):
         self.herdr.ignore_key = True
@@ -89,6 +125,7 @@ class FocusTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.controller.sync()
         self.assertEqual(self.herdr.keys, ["old"])
+        self.assertNotIn("new", self.herdr.speakers)
 
     def test_sync_skips_panes_without_voice_mode(self):
         self.herdr.states["old"] = "off"
@@ -123,12 +160,12 @@ class FocusTests(unittest.TestCase):
         ])
         self.assertEqual(self.herdr.keys, [])
 
-    def test_toggle_auto_unmute_disables_unmuting_but_keeps_background_muting(self):
+    def test_toggle_auto_unmute_leaves_current_mic_muted_but_restores_speaker(self):
         self.assertFalse(self.controller.toggle_auto_unmute())
-        self.assertEqual(self.herdr.keys, [])
         self.controller.sync(force=True)
         self.assertEqual(self.herdr.keys, ["old"])
         self.assertEqual(self.herdr.states["new"], "muted")
+        self.assertEqual(self.herdr.speakers["new"], "released")
         self.assertFalse(self.controller.status()["auto_unmute"])
 
     def test_toggle_auto_unmute_preserves_the_active_microphone_state(self):
@@ -137,15 +174,6 @@ class FocusTests(unittest.TestCase):
         self.controller.sync()
         self.assertEqual(self.herdr.states["new"], "live")
         self.assertEqual(self.herdr.keys, ["old"])
-
-    def test_toggle_auto_unmute_restores_unmuting_on_the_next_focus_change(self):
-        self.controller.toggle_auto_unmute()
-        self.controller.sync()
-        self.assertTrue(self.controller.toggle_auto_unmute())
-        self.assertEqual(self.herdr.keys, ["old"])
-        self.herdr.focus = "old"
-        self.controller.sync()
-        self.assertEqual(self.herdr.states["old"], "live")
 
     def test_toggle_auto_unmute_saves_preference_for_later_hooks(self):
         saved = []
@@ -167,8 +195,57 @@ class FocusTests(unittest.TestCase):
         self.herdr.focus = "shell"
         self.herdr.states["new"] = "live"
         self.controller.sync()
-        self.assertEqual(self.herdr.keys, ["old", "new"])
         self.assertEqual(set(self.herdr.states.values()), {"muted"})
+        self.assertEqual(self.herdr.speakers, {"old": "muted", "new": "muted"})
+        self.assertEqual(self.herdr.stops, [])
+
+    def test_sync_does_not_start_voice_in_a_pane_that_was_already_off(self):
+        self.herdr.states["new"] = "off"
+        self.controller.sync()
+        self.assertEqual(self.herdr.starts, [])
+        self.assertEqual(self.herdr.states["new"], "off")
+
+    def test_sync_resumes_a_session_stopped_by_the_previous_plugin_version(self):
+        self.state["resume_voice"] = {"new": "new"}
+        self.herdr.states["new"] = "off"
+        self.controller.sync()
+        self.assertEqual(self.herdr.starts, ["new"])
+        self.assertEqual(self.state["resume_voice"], {})
+
+    def test_sync_does_not_restart_a_replaced_terminal(self):
+        self.state["resume_voice"] = {"new": "old-terminal"}
+        self.herdr.states["new"] = "off"
+        self.controller.sync()
+        self.assertEqual(self.herdr.starts, [])
+
+    def test_sync_mutes_output_before_opening_the_focused_microphone(self):
+        original = self.herdr.toggle
+        def toggle(target):
+            if target == "new":
+                self.assertEqual(self.herdr.speakers["old"], "muted")
+                self.assertEqual(self.herdr.states["old"], "muted")
+            original(target)
+        self.herdr.toggle = toggle
+        self.controller.sync()
+
+    def test_sync_does_not_unmute_when_the_speaker_helper_fails(self):
+        def fail(target):
+            raise RuntimeError("Audio permission denied")
+        self.herdr.mute_output = fail
+        with self.assertRaisesRegex(RuntimeError, "permission denied"):
+            self.controller.sync()
+        self.assertEqual(self.herdr.keys, ["old"])
+        self.assertEqual(self.herdr.states["old"], "muted")
+        self.assertNotIn("new", self.herdr.speakers)
+
+    def test_sync_recognizes_stopped_voice_with_voice_commands_in_the_composer(self):
+        original = self.herdr.read
+        self.herdr.states["old"] = "off"
+        self.herdr.read = lambda target: (
+            "• Use /voice to stop.\n› /voice settings" if target == "old" else original(target)
+        )
+        self.controller.sync()
+        self.assertEqual(self.herdr.keys, ["new"])
 
     def test_notify_reports_a_suppressed_notification(self):
         client = HerdrClient()

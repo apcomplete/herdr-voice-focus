@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>apcomplete.voice-focus.audio-output</string>
+<key>CFBundleName</key><string>Herdr Voice Focus</string>
+<key>NSAudioCaptureUsageDescription</key><string>Silence background Codex voice and restore playback when its pane is selected. Audio is discarded, not recorded or stored.</string>
+</dict></plist>

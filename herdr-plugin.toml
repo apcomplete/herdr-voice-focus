@@ -1,9 +1,9 @@
 id = "apcomplete.voice-focus"
 name = "Codex Voice Focus"
-version = "0.4.0"
+version = "0.1.0"
 min_herdr_version = "0.9.5"
-description = "Move the Codex microphone with Herdr focus using verified F9 toggles."
-platforms = ["macos", "linux"]
+description = "Silence background Codex voice without disconnecting; restore output on focus."
+platforms = ["macos"]
 
 [[events]]
 on = "workspace.focused"
@@ -34,3 +34,9 @@ id = "toggle-auto-unmute"
 title = "Toggle automatic microphone unmute"
 contexts = ["workspace"]
 command = ["python3", "voice_focus.py", "toggle-auto-unmute"]
+
+[[actions]]
+id = "release-output"
+title = "Restore all Codex speaker output"
+contexts = ["workspace"]
+command = ["python3", "voice_focus.py", "release-output"]

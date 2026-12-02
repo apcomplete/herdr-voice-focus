@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>apcomplete.voice-focus.audio-probe</string>
+<key>CFBundleName</key><string>Herdr Voice Focus Audio Probe</string>
+<key>NSAudioCaptureUsageDescription</key><string>Test silencing one Codex voice process without ending its voice session. No audio is recorded or stored.</string>
+</dict></plist>
